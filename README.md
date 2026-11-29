@@ -82,6 +82,66 @@ The Maven plugin runs in the `process-classes` phase, after
      catch in place but lets the JDK discard the log call.
    - The `@Log` annotation is stripped after weaving, so a re-run is a no-op.
 
+### Saying why a call mattered
+
+`@Log(message = "...")` puts text in front of the synthesized message, joined
+with `": "`:
+
+```java
+@Log(message = "price list reloaded")
+List<String> reload(Path dir) { ... }
+
+// price list reloaded: PriceList.reload(/var/lib/prices) -> [eur, gbp, usd]
+```
+
+`exceptionMessage` does the same for the handler, in front of the throwable's
+own message. The throwable still goes to the logger either way, so the stack
+trace is there whatever the text says.
+
+**A prefix, not a template, and that is the design rather than a limitation.**
+Every record keeps the shape `Class.method(args) -> value`, so one pattern
+still reads them all and a tool written against them keeps working; the prefix
+adds intent on top. The cost is that a value cannot be placed inside a
+sentence — `imported: Importer.read(prices.csv) -> 412` is reachable and
+`imported 412 rows from prices.csv` is not. A replacement template would have
+allowed the second and, with it, a different shape at every call site.
+
+Nothing in either text is interpreted: no placeholders, no conversions, and a
+`%` is a `%`. The prefix is loaded as its own constant and concatenated around
+the `String.formatted` call rather than prepended to the template, which is
+what makes that true — there is nothing to escape and nothing to validate.
+
+The separator is always `": "` and the weaver adds it, so do not end the text
+with punctuation of your own: it would be followed by the colon rather than
+replaced by it. Fixed rather than inferred, because a reader asking "why the
+colon and not a semicolon" has no good answer, and because something parsing
+these later wants one separator and not a guess.
+
+### Turning the exception handler off
+
+Three states, and the middle one is easy to miss:
+
+| setting                       | woven? | logs? | recoverable at run time |
+|-------------------------------|--------|-------|-------------------------|
+| `exceptionLevel = WARNING`    | yes    | yes   | —                       |
+| `exceptionLevel = OFF`        | yes    | no    | yes — the call is made and the JDK discards it, so logging configuration can re-enable it |
+| `catchExceptions = false`     | no     | no    | no — there is nothing there |
+
+`catchExceptions = false` is what a codebase split into many small methods
+wants for most of them. An exception passing through four annotated frames is
+otherwise logged four times, each at `WARNING`, with the frame that handles it
+logging it a fifth.
+
+`@LogAll` carries `exceptionLevel` and `catchExceptions` too, and until 1.2 it
+carried neither: every matched method took `@Log`'s own default of `WARNING`
+and the only way to change it was to annotate each method individually, which
+is the opposite of what a scope annotation is for. A package can now set
+`catchExceptions = false` and let the handful of methods whose failures are
+worth a record say so for themselves.
+
+It carries no `message()`, deliberately: a prefix says why one call mattered,
+and a scope has no one call to say it about.
+
 Lazy formatting is preserved: the parameter-aware log call builds a
 `Supplier<String>` through `invokedynamic`
 (`LambdaMetafactory.metafactory`) and calls

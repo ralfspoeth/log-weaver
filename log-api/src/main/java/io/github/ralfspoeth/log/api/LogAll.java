@@ -36,4 +36,29 @@ public @interface LogAll {
 
     /** {@code java.util.regex} pattern the method name must match. */
     String methodPattern() default ".*";
+
+    /**
+     * Level for the {@code Throwable} catch on every matched method.
+     *
+     * <p>New, and until it existed a {@code @LogAll} scope had no say in this
+     * at all: every matched method got a catch at {@code @Log}'s own default
+     * of {@code WARNING}, and the only way to change it was to annotate each
+     * method individually - which is the opposite of what a scope annotation
+     * is for.
+     */
+    Level exceptionLevel() default Level.WARNING;
+
+    /**
+     * Whether matched methods get a {@code Throwable} catch at all.
+     *
+     * <p>{@code false} weaves none, which is usually what a scope wants: see
+     * {@link Log#catchExceptions()} for why that is not the same as
+     * {@code exceptionLevel = OFF}. A package can set this false and let the
+     * handful of methods whose failures are worth a record say
+     * {@code @Log(exceptionMessage = "...")} for themselves.
+     *
+     * <p>No {@code message()} here, deliberately. A prefix says why one call
+     * mattered, and a scope has no one call to say it about.
+     */
+    boolean catchExceptions() default true;
 }

@@ -2,6 +2,7 @@ package io.github.ralfspoeth.log.weaver.core;
 
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.MethodModel;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -17,7 +18,9 @@ import java.util.regex.Pattern;
  *                      constant to use for the entry log.
  * @param methodPattern {@code java.util.regex} pattern (default {@code ".*"}).
  */
-public record LogAllConfig(int modifiers, String levelName, String methodPattern) {
+public record LogAllConfig(int modifiers, String levelName, String methodPattern,
+                           String exceptionLevelName, boolean catchExceptions)
+        implements Predicate<MethodModel> {
 
     /**
      * Does this {@code @LogAll} configuration apply to the given method?
@@ -36,5 +39,14 @@ public record LogAllConfig(int modifiers, String levelName, String methodPattern
         if (modifiers != 0 && (flags & modifiers) == 0) return false;
 
         return Pattern.matches(methodPattern, name);
+    }
+
+    /**
+     * Implementing {@link Predicate}.
+     * @see #matches(MethodModel)
+     */
+    @Override
+    public boolean test(MethodModel mm) {
+        return matches(mm);
     }
 }

@@ -4,6 +4,48 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2] — 2026-11-29
+
+### Added
+- **`@Log(message = "...")`** puts text in front of the synthesized message,
+  joined with `": "`, so a record can say why the call mattered:
+  `price list reloaded: PriceList.reload(/var/lib/prices) -> [eur, gbp, usd]`.
+
+  A prefix rather than a replacement template. Every record keeps the shape
+  `Class.method(args) -> value`, so one pattern still reads them all and
+  something parsing them later keeps working; the cost is that a value cannot be
+  placed inside a sentence. A template would have bought that and, with it,
+  a different shape at every call site.
+
+  Nothing in the text is interpreted. It is loaded as its own constant and
+  concatenated *around* the `String.formatted` call rather than prepended to the
+  template, so a `%` in prose is a `%` — there is nothing to escape, and
+  therefore no arity or conversion checking to get wrong.
+
+- **`@Log(exceptionMessage = "...")`**, the same in front of the throwable's own
+  message. Plain concatenation in the handler rather than a `Supplier`: a prefix
+  needs no interpolation and `getMessage()` was already eager there. The
+  throwable still reaches the logger, so the stack trace is unaffected by what
+  the text says.
+
+- **`@Log(catchExceptions = false)`** and **`@LogAll(catchExceptions = false)`**
+  weave no handler at all — no entry in the exception table, no call, no string
+  built. Which is not what `exceptionLevel = OFF` does: that keeps the handler
+  and the call and lets the JDK discard the record, so logging configuration can
+  turn it back on at run time. This leaves nothing to turn on.
+
+  It exists because the annotation pushes towards small methods, and an
+  exception passing through four of them was logged four times at `WARNING`,
+  with the frame that handled it logging a fifth.
+
+- **`@LogAll(exceptionLevel = ...)`**, which it should have had from the start.
+  Every matched method took `@Log`'s own default of `WARNING` and the only way
+  to change that was to annotate each method individually — the opposite of what
+  a scope annotation is for.
+
+  No `message()` on `@LogAll`: a prefix says why one call mattered, and a scope
+  has no one call to say it about.
+
 ## [1.1] — 2026-10-23
 
 ### Added
@@ -128,6 +170,8 @@ the invokedynamic-based `Supplier<String>` message plumbing for lazy formatting.
 Tags for those releases carry the pre-rename artifact name
 (`log-weaver-maven-plugin-0.4` through `log-weaver-maven-plugin-0.7`).
 
+[1.2]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-1.2
+[1.1]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-1.1
 [1.0]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-1.0
 [0.13]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-0.13
 [0.12]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-0.12

@@ -664,6 +664,124 @@ class LogWeaverCoreTest {
         return classFile;
     }
 
+    // ── message, exceptionMessage, catchExceptions ───────────────────────────
+
+    /**
+     * {@code message} is a prefix, joined with {@code ": "}, and it reaches the
+     * synthetic helper as its own constant.
+     * <p>
+     * Its own constant rather than prepended to the format template, which is
+     * the whole reason a {@code %} in the author's prose is safe: the template
+     * goes to {@code String.formatted} and the prefix goes to
+     * {@code String.concat}, so there is nothing to escape.
+     */
+    @Test
+    void aMessagePrefixReachesTheHelperAsItsOwnConstant(@TempDir Path tempDir) throws Exception {
+        ClassDesc cd = ClassDesc.of("com.example.Prefixed");
+        Annotation logAnn = Annotation.of(LOG_CD,
+                AnnotationElement.of("message", AnnotationValue.ofString("price list reloaded")));
+
+        Path classFile = writeFixture(tempDir, cd,
+                "reload", MethodTypeDesc.of(CD_void, STRING_CD), logAnn);
+        runWeaver(tempDir);
+
+        ClassModel cm = ClassFile.of().parse(Files.readAllBytes(classFile));
+        MethodModel helper = findMethodByPrefix(cm, "lambda$logweaver$reload$");
+
+        List<String> constants = ldcStringConstants(helper);
+        assertTrue(constants.contains("price list reloaded: "),
+                () -> "the prefix, with the weaver's separator, must be a constant in the "
+                        + "helper; found " + constants);
+        assertTrue(constants.stream().anyMatch(c -> c.contains("%s")),
+                () -> "the synthesized template must still be there: " + constants);
+        assertTrue(opcodes(helper).contains("INVOKEVIRTUAL"),
+                "the helper must concatenate the prefix onto the formatted message");
+    }
+
+    /** and no prefix leaves the helper exactly as it was */
+    @Test
+    void noMessageMeansNoPrefixConstant(@TempDir Path tempDir) throws Exception {
+        ClassDesc cd = ClassDesc.of("com.example.Bare");
+        Path classFile = writeFixture(tempDir, cd,
+                "run", MethodTypeDesc.of(CD_void, STRING_CD), Annotation.of(LOG_CD));
+        runWeaver(tempDir);
+
+        ClassModel cm = ClassFile.of().parse(Files.readAllBytes(classFile));
+        MethodModel helper = findMethodByPrefix(cm, "lambda$logweaver$run$");
+
+        assertEquals(1, ldcStringConstants(helper).size(),
+                "an unprefixed helper loads one constant: the template");
+    }
+
+    /**
+     * {@code catchExceptions = false} weaves no handler at all.
+     * <p>
+     * Which is the point of it existing beside {@code exceptionLevel = OFF}:
+     * that one keeps the handler and the call and lets the JDK discard the
+     * record, so it can be turned back on by the logging configuration at run
+     * time. This leaves nothing to turn on, and nothing in the exception table.
+     */
+    @Test
+    void catchExceptionsFalseWeavesNoHandler(@TempDir Path tempDir) throws Exception {
+        ClassDesc cd = ClassDesc.of("com.example.Uncaught");
+        Annotation logAnn = Annotation.of(LOG_CD,
+                AnnotationElement.of("catchExceptions", AnnotationValue.ofBoolean(false)));
+
+        Path classFile = writeFixture(tempDir, cd,
+                "step", MethodTypeDesc.of(CD_void, STRING_CD), logAnn);
+        runWeaver(tempDir);
+
+        ClassModel cm = ClassFile.of().parse(Files.readAllBytes(classFile));
+        MethodModel woven = findMethod(cm, "step");
+        CodeAttribute code = woven.findAttribute(Attributes.code()).orElseThrow();
+
+        assertTrue(code.exceptionHandlers().isEmpty(),
+                "catchExceptions = false must leave the exception table empty");
+        // the method is still woven: the log call is the point of the annotation
+        assertTrue(opcodes(woven).contains("INVOKEDYNAMIC"),
+                "the parameter log must still be woven");
+    }
+
+    /** and the default still produces one */
+    @Test
+    void theDefaultStillWeavesAHandler(@TempDir Path tempDir) throws Exception {
+        ClassDesc cd = ClassDesc.of("com.example.Caught");
+        Path classFile = writeFixture(tempDir, cd,
+                "step", MethodTypeDesc.of(CD_void, STRING_CD), Annotation.of(LOG_CD));
+        runWeaver(tempDir);
+
+        CodeAttribute code = findMethod(
+                ClassFile.of().parse(Files.readAllBytes(classFile)), "step")
+                .findAttribute(Attributes.code()).orElseThrow();
+        assertEquals(1, code.exceptionHandlers().size(),
+                "the catch is on by default");
+    }
+
+    /**
+     * {@code exceptionMessage} is a prefix on the throwable's own message, in
+     * the handler rather than in the helper - plain concatenation, because a
+     * prefix needs no interpolation and {@code getMessage()} was already eager
+     * there.
+     */
+    @Test
+    void anExceptionMessagePrefixIsConcatenatedInTheHandler(@TempDir Path tempDir) throws Exception {
+        ClassDesc cd = ClassDesc.of("com.example.Explained");
+        Annotation logAnn = Annotation.of(LOG_CD,
+                AnnotationElement.of("exceptionMessage",
+                        AnnotationValue.ofString("could not reload the price list")));
+
+        Path classFile = writeFixture(tempDir, cd,
+                "reload", MethodTypeDesc.of(CD_void, STRING_CD), logAnn);
+        runWeaver(tempDir);
+
+        MethodModel woven = findMethod(
+                ClassFile.of().parse(Files.readAllBytes(classFile)), "reload");
+
+        assertTrue(ldcStringConstants(woven).contains("could not reload the price list: "),
+                () -> "the exception prefix must be a constant in the handler; found "
+                        + ldcStringConstants(woven));
+    }
+
     // ── What a scoped @LogAll leaves alone ───────────────────────────────────
 
     /**

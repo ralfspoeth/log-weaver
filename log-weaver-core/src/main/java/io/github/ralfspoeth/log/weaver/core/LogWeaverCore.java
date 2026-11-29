@@ -203,7 +203,7 @@ public final class LogWeaverCore {
         Predicate<MethodModel> notYetWoven = mm -> !existingMethodNames.contains(syntheticName(mm));
 
         boolean anyLog = cm.methods().stream().filter(notYetWoven).anyMatch(LogWeaverCore::hasLogAnnotation);
-        boolean anyLogAll = effectiveAll.isPresent() && cm.methods().stream().filter(notYetWoven).anyMatch(effectiveAll.get()::matches);
+        boolean anyLogAll = effectiveAll.isPresent() && cm.methods().stream().filter(notYetWoven).anyMatch(effectiveAll.get());
 
         if (!anyLog && !anyLogAll) return original;
 
@@ -360,8 +360,14 @@ public final class LogWeaverCore {
         if (methodLog.isPresent()) return methodLog;
 
         if (effectiveAll.isPresent() && effectiveAll.get().matches(mm)) {
-            return Optional.of(new LogInfo(effectiveAll.get().levelName(), false,
-                    LOG_DEFAULTS.exceptionLevelName()));
+            var all = effectiveAll.get();
+            // the scope's own exception settings, which until 1.2 it had none
+            // of: every matched method took @Log's default of WARNING and the
+            // only way to change it was to annotate each method, which is the
+            // opposite of what a scope annotation is for. No message prefix -
+            // a prefix says why one call mattered, and a scope has no one call
+            return Optional.of(new LogInfo(all.levelName(), false,
+                    all.exceptionLevelName(), "", "", all.catchExceptions()));
         }
         return Optional.empty();
     }
@@ -406,11 +412,14 @@ public final class LogWeaverCore {
         clb.transformMethod(mm, (mb, mElement) -> {
             if (mElement instanceof CodeModel code) {
                 mb.withCode(cb -> {
+                    boolean catching = info.catchExceptions();
                     Label tryStart = cb.newLabel();
                     Label tryEnd = cb.newLabel();
                     Label handler = cb.newLabel();
 
-                    cb.labelBinding(tryStart);
+                    if (catching) {
+                        cb.labelBinding(tryStart);
+                    }
 
                     if (!logReturn) {
                         emitParamLog(cb, owner, info.levelName(), params, indy);
@@ -424,20 +433,41 @@ public final class LogWeaverCore {
                         cb.with(element);
                     });
 
-                    cb.labelBinding(tryEnd);
+                    // catchExceptions = false weaves none of this: no entry in
+                    // the exception table, no call, and no string built. Which
+                    // is not the same as exceptionLevel = OFF, where the catch
+                    // and the call stay and the JDK discards the record - that
+                    // one can be turned back on by the logging configuration at
+                    // run time, and this one has nothing to turn on.
+                    if (catching) {
+                        cb.labelBinding(tryEnd);
 
-                    cb.labelBinding(handler);
-                    cb.astore(throwableSlot);
-                    cb.getstatic(owner, LOGGER_FIELD_NAME, CD_Logger);
-                    cb.getstatic(CD_Level, info.exceptionLevelName(), CD_Level);
-                    cb.aload(throwableSlot);
-                    cb.invokevirtual(CD_Throwable, "getMessage", MethodTypeDesc.of(CD_String));
-                    cb.aload(throwableSlot);
-                    cb.invokeinterface(CD_Logger, "log", MethodTypeDesc.of(CD_void, CD_Level, CD_String, CD_Throwable));
-                    cb.aload(throwableSlot);
-                    cb.athrow();
+                        cb.labelBinding(handler);
+                        cb.astore(throwableSlot);
+                        cb.getstatic(owner, LOGGER_FIELD_NAME, CD_Logger);
+                        cb.getstatic(CD_Level, info.exceptionLevelName(), CD_Level);
+                        // the author's prefix, then the throwable's own message.
+                        // Plain concatenation rather than a Supplier, because a
+                        // prefix needs no interpolation and getMessage() was
+                        // already eager here before this existed
+                        String exceptionPrefix = info.exceptionPrefix();
+                        if (!exceptionPrefix.isEmpty()) {
+                            cb.ldc(exceptionPrefix);
+                        }
+                        cb.aload(throwableSlot);
+                        cb.invokevirtual(CD_Throwable, "getMessage", MethodTypeDesc.of(CD_String));
+                        if (!exceptionPrefix.isEmpty()) {
+                            cb.invokevirtual(CD_String, "concat", MethodTypeDesc.of(CD_String, CD_String));
+                        }
+                        // the throwable goes to the logger whatever the message
+                        // says, so the stack trace is there either way
+                        cb.aload(throwableSlot);
+                        cb.invokeinterface(CD_Logger, "log", MethodTypeDesc.of(CD_void, CD_Level, CD_String, CD_Throwable));
+                        cb.aload(throwableSlot);
+                        cb.athrow();
 
-                    cb.exceptionCatch(tryStart, tryEnd, handler, CD_Throwable);
+                        cb.exceptionCatch(tryStart, tryEnd, handler, CD_Throwable);
+                    }
                 });
             } else if (mElement instanceof RuntimeVisibleAnnotationsAttribute attrs) {
                 List<Annotation> kept = attrs.annotations().stream().filter(a -> !a.classSymbol().equals(CD_Log)).toList();
@@ -449,7 +479,7 @@ public final class LogWeaverCore {
             }
         });
 
-        emitFormatHelper(clb, helperName, helperType, message, owner, varargsSlot);
+        emitFormatHelper(clb, helperName, helperType, message, info.prefix(), owner, varargsSlot);
     }
 
     private static void emitParamLog(CodeBuilder cb,
@@ -517,10 +547,22 @@ public final class LogWeaverCore {
                 MethodTypeDesc.of(CD_String));
     }
 
+    /**
+     * @param prefix the author's {@code @Log(message=...)} with its {@code ": "}
+     *               already appended, or empty. Concatenated <em>around</em> the
+     *               {@code String.formatted} call rather than prepended to the
+     *               template, so that a {@code %} in the author's prose is a
+     *               {@code %} and not a broken conversion - there is nothing to
+     *               escape and nothing to validate.
+     */
     private static void emitFormatHelper(ClassBuilder clb, String name, MethodTypeDesc type,
-                                         String message, ClassDesc owner, int varargsSlot) {
+                                         String message, String prefix,
+                                         ClassDesc owner, int varargsSlot) {
         int paramCount = type.parameterCount();
         clb.withMethod(name, type, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_SYNTHETIC, mb -> mb.withCode(cb -> {
+            if (!prefix.isEmpty()) {
+                cb.ldc(prefix);
+            }
             cb.ldc(message);
             cb.ldc(paramCount);
             cb.anewarray(CD_Object);
@@ -545,6 +587,11 @@ public final class LogWeaverCore {
                 cb.aastore();
             }
             cb.invokevirtual(CD_String, "formatted", MethodTypeDesc.of(CD_String, CD_ObjectArray));
+            if (!prefix.isEmpty()) {
+                // prefix.concat(formatted): the prefix was pushed first, so the
+                // stack is already in the right order for the receiver
+                cb.invokevirtual(CD_String, "concat", MethodTypeDesc.of(CD_String, CD_String));
+            }
             cb.areturn();
         }));
     }
@@ -624,6 +671,9 @@ public final class LogWeaverCore {
         String levelName = LOG_DEFAULTS.levelName();
         boolean logReturn = LOG_DEFAULTS.logReturn();
         String exceptionLevelName = LOG_DEFAULTS.exceptionLevelName();
+        String message = LOG_DEFAULTS.message();
+        String exceptionMessage = LOG_DEFAULTS.exceptionMessage();
+        boolean catchExceptions = LOG_DEFAULTS.catchExceptions();
         for (AnnotationElement el : ann.elements()) {
             switch (el.name().stringValue()) {
                 case "level" -> {
@@ -635,9 +685,19 @@ public final class LogWeaverCore {
                 case "exceptionLevel" -> {
                     if (el.value() instanceof AnnotationValue.OfEnum e) exceptionLevelName = e.constantName().stringValue();
                 }
+                case "message" -> {
+                    if (el.value() instanceof AnnotationValue.OfString t) message = t.stringValue();
+                }
+                case "exceptionMessage" -> {
+                    if (el.value() instanceof AnnotationValue.OfString t) exceptionMessage = t.stringValue();
+                }
+                case "catchExceptions" -> {
+                    if (el.value() instanceof AnnotationValue.OfBoolean b) catchExceptions = b.booleanValue();
+                }
             }
         }
-        return new LogInfo(levelName, logReturn, exceptionLevelName);
+        return new LogInfo(levelName, logReturn, exceptionLevelName,
+                message, exceptionMessage, catchExceptions);
     }
 
     private static Optional<LogAllConfig> readLogAllConfigFromClass(ClassModel cm) {
@@ -648,6 +708,8 @@ public final class LogWeaverCore {
         int modifiers = LOG_ALL_DEFAULTS.modifiers();
         String levelName = LOG_ALL_DEFAULTS.levelName();
         String methodPattern = LOG_ALL_DEFAULTS.methodPattern();
+        String exceptionLevelName = LOG_ALL_DEFAULTS.exceptionLevelName();
+        boolean catchExceptions = LOG_ALL_DEFAULTS.catchExceptions();
         for (AnnotationElement el : ann.elements()) {
             switch (el.name().stringValue()) {
                 case "modifiers" -> {
@@ -659,9 +721,16 @@ public final class LogWeaverCore {
                 case "methodPattern" -> {
                     if (el.value() instanceof AnnotationValue.OfString s) methodPattern = s.stringValue();
                 }
+                case "exceptionLevel" -> {
+                    if (el.value() instanceof AnnotationValue.OfEnum e) exceptionLevelName = e.constantName().stringValue();
+                }
+                case "catchExceptions" -> {
+                    if (el.value() instanceof AnnotationValue.OfBoolean b) catchExceptions = b.booleanValue();
+                }
             }
         }
-        return new LogAllConfig(modifiers, levelName, methodPattern);
+        return new LogAllConfig(modifiers, levelName, methodPattern,
+                exceptionLevelName, catchExceptions);
     }
 
     // ── Reflectively loaded annotation defaults ──────────────────────────────
@@ -679,6 +748,10 @@ public final class LogWeaverCore {
         // Fallback only kicks in if log-api is missing at plugin load time.
         // Mirrors log-api 0.5's @Log default for exceptionLevel.
         String exceptionLevelName = "WARNING";
+        // and 1.2's for the three added there: no prefix, and the catch woven
+        String message = "";
+        String exceptionMessage = "";
+        boolean catchExceptions = true;
         try {
             for (Method m : Class.forName("io.github.ralfspoeth.log.api.Log").getDeclaredMethods()) {
                 Object dv = m.getDefaultValue();
@@ -693,16 +766,28 @@ public final class LogWeaverCore {
                     case "exceptionLevel" -> {
                         if (dv instanceof Enum<?> e) exceptionLevelName = e.name();
                     }
+                    case "message" -> {
+                        if (dv instanceof String t) message = t;
+                    }
+                    case "exceptionMessage" -> {
+                        if (dv instanceof String t) exceptionMessage = t;
+                    }
+                    case "catchExceptions" -> {
+                        if (dv instanceof Boolean b) catchExceptions = b;
+                    }
                 }
             }
         } catch (Throwable ignore) { /* fallbacks stand */ }
-        return new LogInfo(levelName, logReturn, exceptionLevelName);
+        return new LogInfo(levelName, logReturn, exceptionLevelName,
+                message, exceptionMessage, catchExceptions);
     }
 
     private static LogAllConfig loadLogAllDefaults() {
         int modifiers = 0;
         String levelName = "INFO";
         String methodPattern = ".*";
+        String exceptionLevelName = "WARNING";
+        boolean catchExceptions = true;
         try {
             for (Method m : Class.forName("io.github.ralfspoeth.log.api.LogAll").getDeclaredMethods()) {
                 Object dv = m.getDefaultValue();
@@ -717,10 +802,17 @@ public final class LogWeaverCore {
                     case "methodPattern" -> {
                         if (dv instanceof String s) methodPattern = s;
                     }
+                    case "exceptionLevel" -> {
+                        if (dv instanceof Enum<?> e) exceptionLevelName = e.name();
+                    }
+                    case "catchExceptions" -> {
+                        if (dv instanceof Boolean b) catchExceptions = b;
+                    }
                 }
             }
         } catch (Throwable ignore) { /* fallbacks stand */ }
-        return new LogAllConfig(modifiers, levelName, methodPattern);
+        return new LogAllConfig(modifiers, levelName, methodPattern,
+                exceptionLevelName, catchExceptions);
     }
 
     // ── Synthesized messages ─────────────────────────────────────────────────
@@ -794,7 +886,19 @@ public final class LogWeaverCore {
      * {@code exceptionLevel} to {@code "OFF"} makes the JDK discard the log
      * call but does not change the bytecode shape.
      */
-    record LogInfo(String levelName, boolean logReturn, String exceptionLevelName) {}
+    record LogInfo(String levelName, boolean logReturn, String exceptionLevelName,
+                   String message, String exceptionMessage, boolean catchExceptions) {
+
+        /** the author's prefix and the weaver's separator, or nothing at all */
+        String prefix() {
+            return message.isEmpty() ? "" : message + ": ";
+        }
+
+        /** likewise for the exception log */
+        String exceptionPrefix() {
+            return exceptionMessage.isEmpty() ? "" : exceptionMessage + ": ";
+        }
+    }
 
     record ParamSlot(int slot, ClassDesc type) {
 
