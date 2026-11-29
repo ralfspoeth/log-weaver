@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Documented
+- **Why a woven class still names log-api in its constant pool.** Stripping `@Log` removes the attribute and not
+  the UTF8 entries describing it, because the writer copies the pool it parsed. Nothing resolves an unreferenced
+  entry, so it costs nothing at run time; `strings` and `jdeps` see it, and a module that minds declares
+  `requires static`, which it needs anyway to compile.
+
+  Removing it was tried with a fresh constant pool and taken back out. A new pool rebuilds every method instead of
+  copying the untouched ones, which regenerates every stack map, which needs a `ClassHierarchyResolver` able to
+  resolve everything the class mentions - its own nested types first, then its compile classpath. Weaving a servlet
+  failed with `Could not resolve class XldrServlet$Outcome$Accepted`, and the fix would be a classpath parameter on
+  the core and the agent both. That is a real dependency in a tool whose appeal is needing nothing, bought for a
+  pool entry nobody loads.
+
 ## [1.2] — 2026-11-29
 
 ### Added

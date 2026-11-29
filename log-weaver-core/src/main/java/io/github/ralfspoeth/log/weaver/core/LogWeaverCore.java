@@ -188,6 +188,32 @@ public final class LogWeaverCore {
 
     // ── Transformation ───────────────────────────────────────────────────────
     private static byte[] tryTransform(byte[] original, Scopes scopes) {
+        /*
+         * The default SHARED_POOL, and the orphan it leaves is accepted
+         * deliberately.
+         *
+         * Stripping @Log removes the annotation attribute but not the UTF8
+         * entries describing it: the writer copies the pool it parsed, so
+         * `strings` on a woven class still names log-api and jdeps, which
+         * reads constant pools, reports a dependency the code does not have.
+         * Nothing resolves an unreferenced entry, so it costs nothing at run
+         * time.
+         *
+         * NEW_POOL removes it and was tried. It also rebuilds every method
+         * rather than copying the untouched ones, which regenerates every
+         * stack map, which needs a ClassHierarchyResolver able to find the
+         * supertypes of everything the class mentions - the nested types of
+         * the code being woven, and then its compile classpath. The default
+         * resolver loads from the weaver's own classloader and has neither,
+         * so weaving a servlet failed with "Could not resolve class
+         * XldrServlet$Outcome$Accepted".
+         *
+         * Supplying such a resolver means a classpath parameter on
+         * weaveDirectory and the same again for the agent: a real dependency
+         * in a tool whose appeal is needing nothing, bought for a pool entry
+         * nobody loads. A module that minds can declare `requires static`,
+         * which is what it would declare anyway.
+         */
         ClassFile cf = ClassFile.of();
         ClassModel cm = cf.parse(original);
 

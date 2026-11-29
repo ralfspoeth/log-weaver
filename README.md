@@ -81,6 +81,21 @@ The Maven plugin runs in the `process-classes` phase, after
      `exceptionLevel` defaults to `WARNING`; setting it to `OFF` keeps the
      catch in place but lets the JDK discard the log call.
    - The `@Log` annotation is stripped after weaving, so a re-run is a no-op.
+     The *attribute* is removed; the constant-pool entries naming it are not,
+     because the writer copies the pool it parsed. Nothing resolves an
+     unreferenced entry, so it costs nothing at run time - but `strings` on a
+     woven class still names log-api, and `jdeps`, which reads constant pools,
+     will report a dependency the code does not have. A module that minds
+     declares `requires static io.github.ralfspoeth.log.api`, which it would
+     declare anyway for compiling against the annotations.
+
+     Removing them needs a fresh constant pool, which rebuilds every method
+     rather than copying the untouched ones, which regenerates every stack map,
+     which needs a `ClassHierarchyResolver` able to resolve everything the
+     class mentions - its own nested types and then its whole compile
+     classpath. That is a classpath parameter on the core and the agent both,
+     bought for a pool entry nobody loads. It was tried in 1.3 and taken back
+     out.
 
 ### Saying why a call mattered
 
