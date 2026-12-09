@@ -5,7 +5,7 @@
     <parent>
         <groupId>io.github.ralfspoeth</groupId>
         <artifactId>plumbum</artifactId>
-        <version>3.0.4</version>
+        <version>3.0.6</version>
     </parent>
 
     <artifactId>log-weaver</artifactId>
@@ -26,7 +26,7 @@
     <url>https://github.com/ralfspoeth/log-weaver</url>
 
     <properties>
-        <revision>1.3-SNAPSHOT</revision>
+        <revision>1.2.1-SNAPSHOT</revision>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>

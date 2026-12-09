@@ -46,7 +46,7 @@ Import the BOM once to keep all log-weaver artifacts in sync:
         <dependency>
             <groupId>io.github.ralfspoeth</groupId>
             <artifactId>log-weaver-bom</artifactId>
-            <version>1.1</version>
+            <version>1.2.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -262,7 +262,7 @@ dependency for the annotations themselves:
     <dependency>
         <groupId>io.github.ralfspoeth</groupId>
         <artifactId>log-api</artifactId>
-        <version>1.1</version>
+        <version>1.2.1</version>
     </dependency>
 </dependencies>
 
@@ -271,7 +271,7 @@ dependency for the annotations themselves:
         <plugin>
             <groupId>io.github.ralfspoeth</groupId>
             <artifactId>log-weaver-maven-plugin</artifactId>
-            <version>1.1</version>
+            <version>1.2.1</version>
             <executions>
                 <execution>
                     <goals>

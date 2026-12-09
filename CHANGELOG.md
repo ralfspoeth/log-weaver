@@ -4,7 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.1] — 2026-12-09
+
+A patch, and the first release here with a third component: it corrects what the README says this project is for
+and changes nothing in the artifacts. No annotation member was added, the weaving is byte-for-byte what 1.2
+produced, and code built against 1.2 needs no attention.
+
+### Changed
+
+- **The parent moves from `plumbum` 3.0.4 to 3.0.6**, which bumps plugin versions and makes
+  `versions-maven-plugin` report final releases only. Build infrastructure: nothing in any published artifact
+  differs because of it.
 
 ### Documented
 - **The README said the point was avoiding `if (logger.isLoggable(…))`, which was never the point.** That
@@ -199,6 +209,7 @@ the invokedynamic-based `Supplier<String>` message plumbing for lazy formatting.
 Tags for those releases carry the pre-rename artifact name
 (`log-weaver-maven-plugin-0.4` through `log-weaver-maven-plugin-0.7`).
 
+[1.2.1]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-1.2.1
 [1.2]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-1.2
 [1.1]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-1.1
 [1.0]: https://github.com/ralfspoeth/log-weaver/releases/tag/log-weaver-1.0
