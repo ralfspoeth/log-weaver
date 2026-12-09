@@ -4,9 +4,22 @@ Bytecode-level logging weaver for `java.lang.System.Logger`, driven by the
 annotations from [log-api](https://github.com/ralfspoeth/log-api)
 (`@Log`, `@LogAll`).
 
-The goal is to keep production code free of `if (logger.isLoggable(...))`
-boilerplate while still emitting structured, lazy log records — without pulling
-in a third-party logging facade.
+The goal is to get the mechanics of logging out of the source. A class that
+logs normally declares a `private static final System.Logger LOG`, and then
+`LOG.log(DEBUG, …)` calls appear wherever somebody wanted to see something —
+each one a line of plumbing in the middle of the logic, and each one a
+decision about wording and level made in isolation. Neither the field nor the
+calls say anything about what the code does.
+
+An annotation on the declaration says it instead: this method is worth a DEBUG
+record, with its parameters and its result. The records are woven into the
+class file during the build, so the source keeps none of it, and they are
+lazy, so an unenabled level costs a branch. No third-party logging facade is
+pulled in — the records go to `java.lang.System.Logger`, which is in the JDK.
+
+What it asks of a design is smaller methods. A method worth annotating is one
+whose parameters and return value are small values and whose name means
+something, which is a pressure worth having.
 
 The project is a multi-module Maven build:
 

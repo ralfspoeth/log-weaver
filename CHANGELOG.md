@@ -7,6 +7,20 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Documented
+- **The README said the point was avoiding `if (logger.isLoggable(…))`, which was never the point.** That
+  boilerplate is a consequence of the logging configuration, not of writing a logger call, and a reader who
+  arrived expecting a guard-removal tool was being told the wrong thing about why this exists. What the project is
+  for is getting the mechanics out of the source: the `private static final System.Logger LOG` that every logging
+  class declares, and the `LOG.log(DEBUG, …)` calls that accumulate in the middle of the logic, each one a wording
+  and a level decided in isolation and none of them saying what the code does.
+
+  The opening now says that, and says the design pressure it implies: a method worth annotating is one whose
+  parameters and return value are small values and whose name means something, so the tool pushes toward smaller
+  methods with the level visible on the declaration. The claim about `System.Logger` and no third-party facade is
+  kept, being true and worth knowing early. The one other mention of `isLoggable` stays where it is - it describes
+  how the woven `Supplier` avoids its own cost, which is a fact about the mechanism rather than a statement of
+  purpose.
+
 - **Why a woven class still names log-api in its constant pool.** Stripping `@Log` removes the attribute and not
   the UTF8 entries describing it, because the writer copies the pool it parsed. Nothing resolves an unreferenced
   entry, so it costs nothing at run time; `strings` and `jdeps` see it, and a module that minds declares
